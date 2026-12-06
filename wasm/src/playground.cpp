@@ -1127,15 +1127,22 @@ static std::unordered_map<std::string, std::string> parseSerializedFastFlags(std
 }
 
 static void registerFastFlags(std::unordered_map<std::string, std::string>& fastFlags) {
+    bool hasChanged = false;
+
     for (Luau::FValue<bool>* flag = Luau::FValue<bool>::list; flag; flag = flag->next) {
         auto it = fastFlags.find(flag->name);
         if (it == fastFlags.end())
             continue;
 
-        if (it->second == "True")
-            flag->value = true;
-        else if (it->second == "False")
-            flag->value = false;
+        bool& current = flag->value;
+        bool previous = current;
+        if (it->second == "true" || it->second == "True")
+            current = true;
+        else if (it->second == "false" || it->second == "False")
+            current = false;
+
+        if (previous != current)
+            hasChanged = true;
 
         fastFlags.erase(it);
     }
@@ -1145,12 +1152,36 @@ static void registerFastFlags(std::unordered_map<std::string, std::string>& fast
         if (it == fastFlags.end())
             continue;
 
+        int& current = flag->value;
+        int previous = current;
         try {
-            flag->value = std::stoi(it->second);
+            current = std::stoi(it->second);
         } catch (...) {
         }
 
+        if (previous != current)
+            hasChanged = true;
+
         fastFlags.erase(it);
+    }
+
+    // Rebuild frontend in-case anything was modified by the set flags
+    if (hasChanged && g_frontend) {
+        Luau::FrontendOptions previousOptions = g_frontend->options;
+
+        g_frontend = std::make_unique<Luau::Frontend>(
+            g_useNewSolver ? Luau::SolverMode::New : Luau::SolverMode::Old,
+            g_fileResolver.get(),
+            g_configResolver.get(),
+            previousOptions
+        );
+        
+        // Re-register built-in types
+        Luau::registerBuiltinGlobals(*g_frontend, g_frontend->globals, false);
+        Luau::freeze(g_frontend->globals.globalTypes);
+        
+        Luau::registerBuiltinGlobals(*g_frontend, g_frontend->globalsForAutocomplete, true);
+        Luau::freeze(g_frontend->globalsForAutocomplete.globalTypes);
     }
 }
 
@@ -1561,5 +1592,32 @@ EXPORT const char* luau_get_lints() {
     }
 
     json << "]}";
+    return setResult(json.str());
+}
+
+/**
+ * Get a list of all available Luau FValues (FFlag and FInt, including their variations).
+ */
+EXPORT const char* luau_get_fflags() {
+    std::ostringstream json;
+    json << "{\"flags\":{";
+
+    bool first = true;
+
+    for (Luau::FValue<bool>* flag = Luau::FValue<bool>::list; flag; flag = flag->next) {
+        if (!first) json << ",";
+        first = false;
+
+        json << ::json::string(flag->name) << ":" << ::json::boolean(flag->value);
+    }
+
+    for (Luau::FValue<int>* flag = Luau::FValue<int>::list; flag; flag = flag->next) {
+        if (!first) json << ",";
+        first = false;
+
+        json << ::json::string(flag->name) << ":" << flag->value;
+    }
+
+    json << "}}";
     return setResult(json.str());
 }

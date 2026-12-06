@@ -6,17 +6,16 @@
  * - Execution worker (on-demand): code execution - can be terminated for infinite loops
  */
 
-// NOTE: This module imports values from 'lib/stores/settings.ts' which creates a *cyclic dependency*.
-
 import { appendOutput, clearOutput, setRunning, setExecutionTime, getActiveFileContent, activeFile, getAllFiles } from '$lib/stores/playground';
-import { settings, type LuauMode, type SolverMode } from '$lib/stores/settings';
+import { settings, type LuauMode, type PlaygroundSettings, type SolverMode } from '$lib/stores/settings';
 import { get } from 'svelte/store';
 import type { 
   ExecuteResult, 
   LuauDiagnostic,
   LuauCompletion,
-  LuauLint
+  LuauFlagRecord
 } from './types';
+import { luauFlags, luauLints } from './shared-data';
 import type { WorkerRequest, WorkerResponse } from './luau.worker';
 import LuauWorker from './luau.worker?worker';
 
@@ -32,43 +31,50 @@ const ROBLOX_FAST_FLAG_KINDS = ['FFlag', 'FInt', 'DFFlag', 'DFInt'] as const;
 const modeToNum = (mode: LuauMode): number =>
   mode === 'strict' ? 1 : mode === 'nocheck' ? 2 : 0;
 
-let robloxStudioFlagPayloadPromise: Promise<string | null> | null = null;
-
-async function getRobloxStudioFlagPayload(): Promise<string | null> {
-  if (!robloxStudioFlagPayloadPromise) {
-    robloxStudioFlagPayloadPromise = fetch(ROBLOX_PC_STUDIO_FLAGS_URL)
-      .then((response) => response.json())
-      .then(({ applicationSettings }: { applicationSettings?: Record<string, string> }) => {
-        const lines: string[] = [];
-
-        for (const [name, value] of Object.entries(applicationSettings ?? {})) {
-          for (const kind of ROBLOX_FAST_FLAG_KINDS) {
-            if (name.startsWith(`${kind}Luau`)) {
-              lines.push(`${name.slice(kind.length)}=${value}`);
-              break;
-            }
-          }
-        }
-
-        return lines.length > 0 ? lines.join('\n') : null;
-      })
-      .catch((error) => {
-        console.warn('[Luau] Failed to sync Roblox Studio Luau flags:', error);
-        return null;
-      });
+// Serialize a FlagRecord as a newline-delimited "Key=Value" formatted string for WASM
+function serializeFlagRecord(source: LuauFlagRecord) {
+  const result: string[] = [];
+  for (const [name, value] of Object.entries(source)) {
+    result.push(`${name}=${value}`);
   }
-
-  return robloxStudioFlagPayloadPromise;
+  return result.join('\n');
 }
 
-// Promise for getting all lints to use in GUI and settings
-let resolveGetAllLints: (value: LuauLint[]) => void;
-let rejectGetAllLints: (reason?: any) => void;
+async function fetchRobloxStudioFlagPayload(): Promise<Record<string, string>> {
+  const response = await fetch(ROBLOX_PC_STUDIO_FLAGS_URL);
+  if (!response.ok) {
+    throw new Error(`HTTP Error ${response.status} "${response.statusText}"`);
+  }
 
-export const getAllLints = new Promise<LuauLint[]>((resolve, reject) => {
-  resolveGetAllLints = resolve;
-  rejectGetAllLints = reject;
-});
+  const { applicationSettings } = await response.json() as { applicationSettings?: Record<string, string> };
+  if (typeof applicationSettings !== 'object') {
+    throw new Error(`Expected 'applicationSettings' from payload to be an "object" but got "${typeof applicationSettings}"`);
+  }
+
+  return applicationSettings;
+}
+
+function overloadFlagRecordWithRobloxStudioFlagPayload(target: LuauFlagRecord, payload: Record<string, string>) {
+  for (const [name, value] of Object.entries(payload)) {
+    for (const kind of ROBLOX_FAST_FLAG_KINDS) {
+      if (name.startsWith(`${kind}Luau`)) {
+        // Strip flag kind prefix
+        let flagName = name.slice(kind.length);
+
+        if (!Object.hasOwn(target, flagName)) {
+          // Try to see if the flag name is valid without a number suffix, which usually indicates the flag version
+          flagName = name.replace(/\d+$/, '');
+          if (!Object.hasOwn(target, flagName)) break;
+        }
+
+        const primitive = value === 'True' ? true : value === 'False' ? false : parseInt(value, 10);
+        target[flagName] = primitive;
+
+        break;
+      }
+    }
+  }
+}
 
 // Compiled WASM module - shared with workers to avoid recompilation
 // WebAssembly.Module is structured-clonable, so workers get the same compiled code
@@ -286,32 +292,44 @@ async function loadWorker(
 const analysis = createWorkerManager();
 
 async function loadAnalysisWorker(): Promise<void> {
-  const robloxStudioFlagsPromise = getRobloxStudioFlagPayload();
+  const robloxStudioFlagPayload = fetchRobloxStudioFlagPayload()
+    .catch((err) => {
+      console.warn(`[Luau] Failed to fetch Roblox Studio Luau flags: ${err}`);
+      return {};
+    });
 
   return loadWorker(analysis, 'Analysis', {
     postInit: async () => {
-      const robloxStudioFlags = await robloxStudioFlagsPromise;
-      if (robloxStudioFlags) {
-        await sendToWorker(analysis, 'setFFlags', { serializedFlags: robloxStudioFlags });
-      }
-
       // Resolve lints promise
       const getLintsResponse = await sendToWorker(analysis, 'getLints', {});
       const allLints = getLintsResponse.result.lints;
 
-      resolveGetAllLints(allLints);
+      luauLints.resolve(allLints);
 
+      // Resolve flags promise
+      const getFFlagsResponse = await sendToWorker(analysis, 'getFFlags', {});
+      const allFlags = getFFlagsResponse.result.flags;
+
+      // Overload flag defaults with ones fetched from the current Roblox Studio client settings
+      overloadFlagRecordWithRobloxStudioFlagPayload(allFlags, await robloxStudioFlagPayload);
+
+      luauFlags.resolve(allFlags);
+
+      // Apply settings and hook to settings changes
       const currentSettings = get(settings);
       const currentLints = currentSettings.lints === 'all' ? allLints.map(v => v.code) : currentSettings.lints;
+      const currentFlags = { ...allFlags, ...currentSettings.overloadedFlags };
 
+      await sendToWorker(analysis, 'setFFlags', { serializedFlags: serializeFlagRecord(currentFlags) });
       await sendToWorker(analysis, 'setMode', { mode: modeToNum(currentSettings.mode) });
       await sendToWorker(analysis, 'setSolver', { isNew: currentSettings.solver === 'new' });
       await sendToWorker(analysis, 'setLints', { serializedLints: currentLints.join(',') });
       initSettingsSync();
     },
     onError: (err: Error) => {
-      // Reject lints promise to display loading errors
-      rejectGetAllLints(`${err.message}: "${err.cause ?? 'Undefined cause'}"`);
+      // Reject getter promises to display loading errors
+      luauLints.reject(`${err.message}: "${err.cause ?? 'Undefined cause'}"`);
+      luauFlags.reject(`${err.message}: "${err.cause ?? 'Undefined cause'}"`);
     }
   });
 }
@@ -336,17 +354,23 @@ async function syncAnalysisSources(): Promise<void> {
 const execution = createWorkerManager();
 
 async function loadExecutionWorker(): Promise<void> {
-  const robloxStudioFlagsPromise = getRobloxStudioFlagPayload();
-
   return loadWorker(execution, 'Execution', {
     checkTerminated: true,
     postInit: async () => {
-      const robloxStudioFlags = await robloxStudioFlagsPromise;
-      if (robloxStudioFlags) {
-        await sendToWorker(execution, 'setFFlags', { serializedFlags: robloxStudioFlags });
+      // The 'allFlags' promise is resolved during the analysis workers initialization
+      // This is permissible due to the analysis worker being loaded on-mount and the execution worker being on-demand
+      // Refer to 'loadAnalysisWorker' if necessary
+      let allFlags: LuauFlagRecord = {};
+      try {
+        allFlags = await luauFlags.promise;
+      } catch {
+        // Ignore flag fetch errors
       }
 
       const currentSettings = get(settings);
+      const currentFlags = { ...allFlags, ...currentSettings.overloadedFlags };
+
+      await sendToWorker(execution, 'setFFlags', { serializedFlags: serializeFlagRecord(currentFlags) });
       await sendToWorker(execution, 'setMode', { mode: modeToNum(currentSettings.mode) });
     }
   });
@@ -511,19 +535,44 @@ export async function setLints(lints: string): Promise<void> {
   }
 }
 
+/**
+ * Set flags on the analysis worker, and the execution worker if it's ready.
+ */
+export async function setLuauFlags(flags: LuauFlagRecord): Promise<void> {
+  try {
+    const allFlags = await luauFlags.promise;
+    const serializedFlags = serializeFlagRecord({ ...allFlags, ...flags });
+
+    await sendAnalysisRequest('setFFlags', { serializedFlags });
+    // Also update execution worker if it's running
+    if (execution.ready) {
+      await sendToWorker(execution, 'setFFlags', { serializedFlags });
+    }
+  } catch(error) {
+    console.error('[Luau] Failed to overload certain flags:', error);
+  }
+}
+
 // Subscribe to settings changes and sync to WASM
 let settingsUnsubscribe: (() => void) | null = null;
 
 export function initSettingsSync(): void {
   if (settingsUnsubscribe) return;
-  
+
+  // Type cast here because all settings will need to update when the callback first runs
+  let previousSettings: Readonly<PlaygroundSettings> = {} as PlaygroundSettings;
+
   settingsUnsubscribe = settings.subscribe(async (newSettings) => {
     if (analysis.ready) {
-      const currentLints = newSettings.lints === 'all' ? (await getAllLints).map(v => v.code) : newSettings.lints;
+      if (newSettings.overloadedFlags !== previousSettings.overloadedFlags) await setLuauFlags(newSettings.overloadedFlags);
+      if (newSettings.mode !== previousSettings.mode) await setLuauMode(newSettings.mode);
+      if (newSettings.solver !== previousSettings.solver) await setLuauSolver(newSettings.solver);
+      if (newSettings.lints !== previousSettings.lints) {
+        const currentLints = newSettings.lints === 'all' ? (await luauLints.promise).map(v => v.code) : newSettings.lints;
+        await setLints(currentLints.join(','));
+      }
 
-      await setLuauMode(newSettings.mode);
-      await setLuauSolver(newSettings.solver);
-      await setLints(currentLints.join(','));
+      previousSettings = newSettings;
     }
   });
 }
