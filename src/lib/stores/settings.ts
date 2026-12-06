@@ -1,8 +1,8 @@
-import { writable, get } from 'svelte/store';
+import { writable, get, type Writable } from 'svelte/store';
 import { parseStateFromHash } from '$lib/utils/decode';
 import { STORAGE_KEY, UI_STORAGE_KEY, KEYBINDINGS_STORAGE_KEY, defaultSettings } from '$lib/constants';
 import { detectEmbedMode } from '$lib/stores/embed';
-import { getAllLints, getAllFlags } from '$lib/luau/shared-data';
+import { luauLints, luauFlags } from '$lib/luau/shared-data';
 import type { LuauFlagRecord } from '$lib/luau/types';
 
 export type LuauMode = "strict" | "nonstrict" | "nocheck";
@@ -185,7 +185,7 @@ if (typeof window !== 'undefined' && !detectEmbedMode()) {
 
 // Prune all deranged entries from 'overloadedFlags'
 // This includes non-existent flag names, value type mismatches and non-overloaded values
-getAllFlags.promise
+luauFlags.promise
   .then((allFlags) => (settings.update((s) => {
     const result = { ...s.overloadedFlags };
     let hasPruned = false;
@@ -214,7 +214,7 @@ export function setSolver(solver: SolverMode): void {
 }
 
 export async function enableLint(lint: number | 'all'): Promise<void> {
-  const allLints = await getAllLints.promise;
+  const allLints = await luauLints.promise;
   settings.update((s) => {
     if (lint === 'all') return { ...s, lints: 'all' }; // Enable all
 
@@ -227,7 +227,7 @@ export async function enableLint(lint: number | 'all'): Promise<void> {
 }
 
 export async function disableLint(lint: number | 'all'): Promise<void> {
-  const allLints = await getAllLints.promise;
+  const allLints = await luauLints.promise;
   settings.update((s) => {
     if (lint === 'all') return { ...s, lints: [] }; // Disable all
 
@@ -263,19 +263,19 @@ export function toggleBytecode(): void {
 }
 
 export async function setFlagOverloads(overloads: LuauFlagRecord): Promise<void> {
-  const allFlags = await getAllFlags.promise;
+  const allFlags = await luauFlags.promise;
   const validatedOverloads: [string, boolean | number, boolean][] = [];
 
   for (const [name, value] of Object.entries(overloads)) {
     if (!Object.hasOwn(allFlags, name)) {
-      console.error(`[Settings] Tried to overload a Luau flag named "${name}" which does not exist.`);
+      console.warn(`[Settings] Tried to overload a Luau flag named "${name}" which does not exist.`);
       continue;
     }
 
     const defaultValue = allFlags[name];
 
     if (typeof value !== typeof defaultValue) {
-      console.error(`[Settings] Expected value type '${typeof defaultValue}' for flag "${name}" but got '${typeof value}'`);
+      console.warn(`[Settings] Expected value type '${typeof defaultValue}' for flag "${name}" but got '${typeof value}'`);
       continue;
     }
 

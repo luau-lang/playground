@@ -1127,15 +1127,22 @@ static std::unordered_map<std::string, std::string> parseSerializedFastFlags(std
 }
 
 static void registerFastFlags(std::unordered_map<std::string, std::string>& fastFlags) {
+    bool hasChanged = false;
+
     for (Luau::FValue<bool>* flag = Luau::FValue<bool>::list; flag; flag = flag->next) {
         auto it = fastFlags.find(flag->name);
         if (it == fastFlags.end())
             continue;
 
+        bool& current = flag->value;
+        bool previous = current;
         if (it->second == "true" || it->second == "True")
-            flag->value = true;
+            current = true;
         else if (it->second == "false" || it->second == "False")
-            flag->value = false;
+            current = false;
+
+        if (previous != current)
+            hasChanged = true;
 
         fastFlags.erase(it);
     }
@@ -1145,21 +1152,34 @@ static void registerFastFlags(std::unordered_map<std::string, std::string>& fast
         if (it == fastFlags.end())
             continue;
 
+        int& current = flag->value;
+        int previous = current;
         try {
-            flag->value = std::stoi(it->second);
+            current = std::stoi(it->second);
         } catch (...) {
         }
+
+        if (previous != current)
+            hasChanged = true;
 
         fastFlags.erase(it);
     }
 
-    // Re-register built-in types in case any were modified by any flags
-    if (g_frontend) {
-        Luau::unfreeze(g_frontend->globals.globalTypes);
+    // Rebuild frontend in-case anything was modified by the set flags
+    if (hasChanged && g_frontend) {
+        Luau::FrontendOptions previousOptions = g_frontend->options;
+
+        g_frontend = std::make_unique<Luau::Frontend>(
+            g_useNewSolver ? Luau::SolverMode::New : Luau::SolverMode::Old,
+            g_fileResolver.get(),
+            g_configResolver.get(),
+            previousOptions
+        );
+        
+        // Re-register built-in types
         Luau::registerBuiltinGlobals(*g_frontend, g_frontend->globals, false);
         Luau::freeze(g_frontend->globals.globalTypes);
-    
-        Luau::unfreeze(g_frontend->globalsForAutocomplete.globalTypes);
+        
         Luau::registerBuiltinGlobals(*g_frontend, g_frontend->globalsForAutocomplete, true);
         Luau::freeze(g_frontend->globalsForAutocomplete.globalTypes);
     }

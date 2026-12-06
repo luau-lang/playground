@@ -28,7 +28,7 @@ function promiseWithResolvers<T>(): ResolvablePromiseWrapper<T> {
 }
 
 // Promise for getting all Luau lints
-export const getAllLints = promiseWithResolvers<LuauLint[]>();
+export const luauLints = promiseWithResolvers<LuauLint[]>();
 
 // Promise for getting all Luau flags
-export const getAllFlags = promiseWithResolvers<LuauFlagRecord>();
+export const luauFlags = promiseWithResolvers<LuauFlagRecord>();

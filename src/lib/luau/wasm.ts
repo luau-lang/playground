@@ -7,7 +7,7 @@
  */
 
 import { appendOutput, clearOutput, setRunning, setExecutionTime, getActiveFileContent, activeFile, getAllFiles } from '$lib/stores/playground';
-import { settings, type LuauMode, type SolverMode } from '$lib/stores/settings';
+import { settings, type LuauMode, type PlaygroundSettings, type SolverMode } from '$lib/stores/settings';
 import { get } from 'svelte/store';
 import type { 
   ExecuteResult, 
@@ -15,7 +15,7 @@ import type {
   LuauCompletion,
   LuauFlagRecord
 } from './types';
-import { getAllLints, getAllFlags } from './shared-data';
+import { luauFlags, luauLints } from './shared-data';
 import type { WorkerRequest, WorkerResponse } from './luau.worker';
 import LuauWorker from './luau.worker?worker';
 
@@ -31,46 +31,49 @@ const ROBLOX_FAST_FLAG_KINDS = ['FFlag', 'FInt', 'DFFlag', 'DFInt'] as const;
 const modeToNum = (mode: LuauMode): number =>
   mode === 'strict' ? 1 : mode === 'nocheck' ? 2 : 0;
 
-async function tryOverloadFlagRecordWithRobloxStudioFlagPayload(target: LuauFlagRecord): Promise<void> {
-  const overloadTarget = async () => {
-    const response = await fetch(ROBLOX_PC_STUDIO_FLAGS_URL);
-    if (!response.ok) {
-      throw new Error(`HTTP Error ${response.status} ${response.statusText}`);
-    }
-
-    const { applicationSettings } = await response.json() as { applicationSettings?: Record<string, string> };
-
-    for (const [name, value] of Object.entries(applicationSettings ?? {})) {
-      for (const kind of ROBLOX_FAST_FLAG_KINDS) {
-        if (name.startsWith(`${kind}Luau`)) {
-          // Strip flags kind prefix and version suffix from the name.
-          const flagName = name.slice(kind.length).replace(/\d+$/, '');
-
-          // Only apply base Luau flags excluding Roblox-based ones
-          if (!Object.hasOwn(target, flagName)) break;
-
-          const primitive = value === 'True' ? true : value === 'False' ? false : parseInt(value, 10);
-
-          target[flagName] = primitive;
-
-          break;
-        }
-      }
-    }
-  }
-
-  return overloadTarget()
-    .catch((error) => {
-      console.warn('[Luau] Failed to sync Roblox Studio Luau flags:', error);
-    });
-}
-
+// Serialize a FlagRecord as a newline-delimited "Key=Value" formatted string for WASM
 function serializeFlagRecord(source: LuauFlagRecord) {
   const result: string[] = [];
   for (const [name, value] of Object.entries(source)) {
     result.push(`${name}=${value}`);
   }
   return result.join('\n');
+}
+
+async function fetchRobloxStudioFlagPayload(): Promise<Record<string, string>> {
+  const response = await fetch(ROBLOX_PC_STUDIO_FLAGS_URL);
+  if (!response.ok) {
+    throw new Error(`HTTP Error ${response.status} "${response.statusText}"`);
+  }
+
+  const { applicationSettings } = await response.json() as { applicationSettings?: Record<string, string> };
+  if (typeof applicationSettings !== 'object') {
+    throw new Error(`Expected 'applicationSettings' from payload to be an "object" but got "${typeof applicationSettings}"`);
+  }
+
+  return applicationSettings;
+}
+
+function overloadFlagRecordWithRobloxStudioFlagPayload(target: LuauFlagRecord, payload: Record<string, string>) {
+  for (const [name, value] of Object.entries(payload)) {
+    for (const kind of ROBLOX_FAST_FLAG_KINDS) {
+      if (name.startsWith(`${kind}Luau`)) {
+        // Strip flag kind prefix
+        let flagName = name.slice(kind.length);
+
+        if (!Object.hasOwn(target, flagName)) {
+          // Try to see if the flag name is valid without a number suffix, which usually indicates the flag version
+          flagName = name.replace(/\d+$/, '');
+          if (!Object.hasOwn(target, flagName)) break;
+        }
+
+        const primitive = value === 'True' ? true : value === 'False' ? false : parseInt(value, 10);
+        target[flagName] = primitive;
+
+        break;
+      }
+    }
+  }
 }
 
 // Compiled WASM module - shared with workers to avoid recompilation
@@ -289,29 +292,35 @@ async function loadWorker(
 const analysis = createWorkerManager();
 
 async function loadAnalysisWorker(): Promise<void> {
+  const robloxStudioFlagPayload = fetchRobloxStudioFlagPayload()
+    .catch((err) => {
+      console.warn(`[Luau] Failed to fetch Roblox Studio Luau flags: ${err}`);
+      return {};
+    });
+
   return loadWorker(analysis, 'Analysis', {
     postInit: async () => {
-      // Resolve flags promise
-      const getFFlagsResponse = await sendToWorker(analysis, 'getFFlags', {});
-      const allLuauFlags = getFFlagsResponse.result.flags;
-
-      // Overload flag defaults with ones fetched from the current Roblox Studio client settings
-      await tryOverloadFlagRecordWithRobloxStudioFlagPayload(allLuauFlags);
-
-      getAllFlags.resolve(allLuauFlags);
-
       // Resolve lints promise
       const getLintsResponse = await sendToWorker(analysis, 'getLints', {});
       const allLints = getLintsResponse.result.lints;
 
-      getAllLints.resolve(allLints);
+      luauLints.resolve(allLints);
+
+      // Resolve flags promise
+      const getFFlagsResponse = await sendToWorker(analysis, 'getFFlags', {});
+      const allFlags = getFFlagsResponse.result.flags;
+
+      // Overload flag defaults with ones fetched from the current Roblox Studio client settings
+      overloadFlagRecordWithRobloxStudioFlagPayload(allFlags, await robloxStudioFlagPayload);
+
+      luauFlags.resolve(allFlags);
 
       // Apply settings and hook to settings changes
       const currentSettings = get(settings);
       const currentLints = currentSettings.lints === 'all' ? allLints.map(v => v.code) : currentSettings.lints;
-      const baseFlags = { ...allLuauFlags, ...currentSettings.overloadedFlags };
+      const currentFlags = { ...allFlags, ...currentSettings.overloadedFlags };
 
-      await sendToWorker(analysis, 'setFFlags', { serializedFlags: serializeFlagRecord(baseFlags) });
+      await sendToWorker(analysis, 'setFFlags', { serializedFlags: serializeFlagRecord(currentFlags) });
       await sendToWorker(analysis, 'setMode', { mode: modeToNum(currentSettings.mode) });
       await sendToWorker(analysis, 'setSolver', { isNew: currentSettings.solver === 'new' });
       await sendToWorker(analysis, 'setLints', { serializedLints: currentLints.join(',') });
@@ -319,8 +328,8 @@ async function loadAnalysisWorker(): Promise<void> {
     },
     onError: (err: Error) => {
       // Reject getter promises to display loading errors
-      getAllLints.reject(`${err.message}: "${err.cause ?? 'Undefined cause'}"`);
-      getAllFlags.reject(`${err.message}: "${err.cause ?? 'Undefined cause'}"`);
+      luauLints.reject(`${err.message}: "${err.cause ?? 'Undefined cause'}"`);
+      luauFlags.reject(`${err.message}: "${err.cause ?? 'Undefined cause'}"`);
     }
   });
 }
@@ -348,20 +357,20 @@ async function loadExecutionWorker(): Promise<void> {
   return loadWorker(execution, 'Execution', {
     checkTerminated: true,
     postInit: async () => {
-      // The 'getAllFlags' promise is resolved during the analysis workers initialization
+      // The 'allFlags' promise is resolved during the analysis workers initialization
       // This is permissible due to the analysis worker being loaded on-mount and the execution worker being on-demand
       // Refer to 'loadAnalysisWorker' if necessary
-      let allLuauFlags: LuauFlagRecord = {};
+      let allFlags: LuauFlagRecord = {};
       try {
-        allLuauFlags = await getAllFlags.promise;
+        allFlags = await luauFlags.promise;
       } catch {
         // Ignore flag fetch errors
       }
 
       const currentSettings = get(settings);
-      const baseFlags = { ...allLuauFlags, ...currentSettings.overloadedFlags };
+      const currentFlags = { ...allFlags, ...currentSettings.overloadedFlags };
 
-      await sendToWorker(execution, 'setFFlags', { serializedFlags: serializeFlagRecord(baseFlags) });
+      await sendToWorker(execution, 'setFFlags', { serializedFlags: serializeFlagRecord(currentFlags) });
       await sendToWorker(execution, 'setMode', { mode: modeToNum(currentSettings.mode) });
     }
   });
@@ -531,7 +540,7 @@ export async function setLints(lints: string): Promise<void> {
  */
 export async function setLuauFlags(flags: LuauFlagRecord): Promise<void> {
   try {
-    const allFlags = await getAllFlags.promise;
+    const allFlags = await luauFlags.promise;
     const serializedFlags = serializeFlagRecord({ ...allFlags, ...flags });
 
     await sendAnalysisRequest('setFFlags', { serializedFlags });
@@ -549,15 +558,21 @@ let settingsUnsubscribe: (() => void) | null = null;
 
 export function initSettingsSync(): void {
   if (settingsUnsubscribe) return;
-  
+
+  // Type cast here because all settings will need to update when the callback first runs
+  let previousSettings: Readonly<PlaygroundSettings> = {} as PlaygroundSettings;
+
   settingsUnsubscribe = settings.subscribe(async (newSettings) => {
     if (analysis.ready) {
-      const currentLints = newSettings.lints === 'all' ? (await getAllLints.promise).map(v => v.code) : newSettings.lints;
+      if (newSettings.overloadedFlags !== previousSettings.overloadedFlags) await setLuauFlags(newSettings.overloadedFlags);
+      if (newSettings.mode !== previousSettings.mode) await setLuauMode(newSettings.mode);
+      if (newSettings.solver !== previousSettings.solver) await setLuauSolver(newSettings.solver);
+      if (newSettings.lints !== previousSettings.lints) {
+        const currentLints = newSettings.lints === 'all' ? (await luauLints.promise).map(v => v.code) : newSettings.lints;
+        await setLints(currentLints.join(','));
+      }
 
-      await setLuauFlags(newSettings.overloadedFlags);
-      await setLuauMode(newSettings.mode);
-      await setLuauSolver(newSettings.solver);
-      await setLints(currentLints.join(','));
+      previousSettings = newSettings;
     }
   });
 }

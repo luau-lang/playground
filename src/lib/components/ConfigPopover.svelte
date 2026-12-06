@@ -20,7 +20,7 @@
     type KeybindingMode,
     type LuauFlagRecord
   } from '$lib/stores/settings';
-  import { getAllFlags, getAllLints } from "$lib/luau/shared-data";
+  import { luauFlags, luauLints } from "$lib/luau/shared-data";
   import { luauExperimentalFeatures } from '$lib/constants';
   import Button from '$lib/components/Button.svelte';
   import { Icon } from '$lib/icons';
@@ -61,7 +61,7 @@
   ];
 
   async function getDefaultValuesForFlags(flagNames: string[]): Promise<LuauFlagRecord> {
-    const allFlags = await getAllFlags.promise;
+    const allFlags = await luauFlags.promise;
 
     const result: LuauFlagRecord = {};
     for (const name of flagNames) {
@@ -264,7 +264,7 @@
         <span class="text-xs text-(--text-muted)">Enabled Lints</span>
 
         <div class="flex flex-col p-2 bg-(--bg-tertiary) max-h-[30vh] border-(--border-color) border rounded-md space-y-1">
-          {#await getAllLints.promise}
+          {#await luauLints.promise}
             <p class="text-xs text-(--text-secondary)">Loading lint options...</p>
           {:then allLints} {#if allLints.length > 0}
             {@const currentLints = $settings.lints}
@@ -320,7 +320,7 @@
         <span class="text-xs text-(--text-muted)">Features List</span>
 
         <div class="flex flex-col p-2 bg-(--bg-tertiary) max-h-[30vh] border-(--border-color) border rounded-md space-y-2 overflow-y-auto">
-          {#await getAllFlags.promise}
+          {#await luauFlags.promise}
             <p class="text-xs text-(--text-secondary)">Loading Luau default flags...</p>
           {:then allFlags}
             {@const overloadedFlags = $settings.overloadedFlags}
@@ -333,7 +333,7 @@
               <!-- We don't need to render the features div if all FValues within default flags are already enabled -->
               {#if !isFeatureRolledOut}
                 {@const isChecked = Object.entries(feature.overloads).every(
-                  ([k, v]) => (overloadedFlags[k] === v)
+                  ([k, v]) => (overloadedFlags[k] ?? allFlags[k]) === v
                 )}
 
                 <div class="bg-(--bg-secondary) p-2 space-y-1 rounded-md border border-(--border-color)">
@@ -347,13 +347,18 @@
                           : feature.overloads
                       )}
                       class="w-4 h-4 min-w-4 rounded border-(--border-color) bg-(--bg-tertiary) accent-(--accent)"
-                      />
-                    <a class="text-link text-xs tracking-wide" target="_blank" rel="noopener noreferrer" href={feature.referenceURL}>{feature.label}</a>
+                    />
+                    <span class="text-xs text-(--text-secondary) tracking-wide">{feature.label}</span>
                   </label>
 
                   <div class="border-t border-(--border-color)"></div>
 
                   <p class="text-xs text-(--text-secondary)">{feature.description}</p>
+
+                  <p class="text-xs text-(--text-secondary) italic">
+                    For further information, check out the
+                    <a class="text-link" target="_blank" rel="noopener noreferrer" href={feature.referenceURL}>{feature.label} RFC</a>
+                  </p>
 
                   <details class="text-xs text-(--text-muted)">
                     <summary
@@ -411,11 +416,6 @@
 <style>
   :global(.config-trigger) {
     anchor-name: --config-trigger;
-  }
-
-  .text-link {
-    color: var(--color-blue-600);
-    text-decoration: underline;
   }
 
   .config-popover {

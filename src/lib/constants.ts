@@ -33,17 +33,6 @@ export const luauExperimentalFeatures: readonly Readonly<{
     },
   },
   {
-    label: 'Conditional Bindings',
-    description: 'Enables the conditional bindings feature, which covers if-local and while-local bindings.',
-    referenceURL: 'https://github.com/luau-lang/rfcs/pull/238',
-    overloads: {
-      'LuauExperimentalIfLocalSyntax': true,
-      'LuauExperimentalIfLocalAnalysis': true,
-      'LuauExperimentalWhileLocalSyntax': true,
-      'LuauExperimentalWhileLocalAnalysis': true,
-    },
-  },
-  {
     label: 'Export by Value',
     description: 'Enables the mechanism of exporting values, similar to how types can be exported via "export type" today.',
     referenceURL: 'https://rfcs.luau.org/export-keyword.html',
