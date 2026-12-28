@@ -222,6 +222,17 @@ body {
   opacity: 0.12;
 }
 
+/* Hyperlink styling for anchor elements */
+.text-link {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.text-link:is(:hover, :focus) {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
 .cm-lineNumbers .cm-gutterElement {
   padding-left: 12px !important;
 }
