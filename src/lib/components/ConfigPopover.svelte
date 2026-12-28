@@ -70,8 +70,8 @@
   }
 
   async function handleSetLintEnabled(lintCode: number | 'all', setEnabled: boolean) {
-    if (setEnabled) enableLint(lintCode);
-    else disableLint(lintCode);
+    if (setEnabled) await enableLint(lintCode);
+    else await disableLint(lintCode);
 
     const { refreshDiagnostics } = await import('$lib/editor/setup');
     setTimeout(() => refreshDiagnostics(), 50);
