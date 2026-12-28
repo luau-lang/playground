@@ -18,7 +18,7 @@
     type OutputFormat,
     type KeybindingMode
   } from '$lib/stores/settings';
-  import { getAllLints } from "$lib/luau/shared-data";
+  import { luauLints } from "$lib/stores/wasm-cache";
   import Button from '$lib/components/Button.svelte';
   import { Icon } from '$lib/icons';
 
@@ -70,8 +70,8 @@
   }
 
   async function handleSetLintEnabled(lintCode: number | 'all', setEnabled: boolean) {
-    if (setEnabled) await enableLint(lintCode);
-    else await disableLint(lintCode);
+    if (setEnabled) enableLint(lintCode);
+    else disableLint(lintCode);
 
     const { refreshDiagnostics } = await import('$lib/editor/setup');
     setTimeout(() => refreshDiagnostics(), 50);
@@ -241,7 +241,7 @@
         <span class="text-xs text-(--text-muted)">Enabled Lints</span>
 
         <div class="flex flex-col p-2 bg-(--bg-tertiary) max-h-[30vh] border-(--border-color) border rounded-md space-y-1">
-          {#await getAllLints.promise}
+          {#await $luauLints}
             <p class="text-xs text-(--text-secondary)">Loading lint options...</p>
           {:then allLints} {#if allLints.length > 0}
             {@const currentLints = $settings.lints}
@@ -276,7 +276,7 @@
           {:else}
             <p class="text-xs text-(--text-secondary)">No available lint options were found.</p>
           {/if} {:catch error}
-            <p class="text-xs text-red-500">Failed to fetch Luau lint options!</p>
+            <p class="text-xs text-error-500">Failed to fetch Luau lint options!</p>
             <p class="text-xs text-(--text-secondary)">{error}</p>
           {/await}
         </div>

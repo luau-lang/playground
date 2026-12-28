@@ -14,7 +14,7 @@ import type {
   LuauDiagnostic,
   LuauCompletion,
 } from './types';
-import { getAllLints } from './shared-data';
+import { luauLints } from '$lib/stores/wasm-cache';
 import type { WorkerRequest, WorkerResponse } from './luau.worker';
 import LuauWorker from './luau.worker?worker';
 
@@ -286,13 +286,13 @@ async function loadAnalysisWorker(): Promise<void> {
 
       // Resolve lints promise
       const getLintsResponse = await sendToWorker(analysis, 'getLints', {});
-      const allLints = getLintsResponse.result.lints;
+      const lints = getLintsResponse.result.lints;
 
-      getAllLints.resolve(allLints);
+      luauLints.resolve(lints);
 
       // Apply settings and hook to settings changes
       const currentSettings = get(settings);
-      const currentLints = currentSettings.lints === 'all' ? allLints.map(v => v.code) : currentSettings.lints;
+      const currentLints = currentSettings.lints === 'all' ? lints.map(v => v.code) : currentSettings.lints;
 
       await sendToWorker(analysis, 'setMode', { mode: modeToNum(currentSettings.mode) });
       await sendToWorker(analysis, 'setSolver', { isNew: currentSettings.solver === 'new' });
@@ -301,7 +301,7 @@ async function loadAnalysisWorker(): Promise<void> {
     },
     onError: (err: Error) => {
       // Reject lints promise to display loading errors
-      getAllLints.reject(`${err.message}: "${err.cause ?? 'Undefined cause'}"`);
+      luauLints.reject(`${err.message}: "${err.cause ?? 'Undefined cause'}"`);
     }
   });
 }
@@ -509,7 +509,7 @@ export function initSettingsSync(): void {
   
   settingsUnsubscribe = settings.subscribe(async (newSettings) => {
     if (analysis.ready) {
-      const currentLints = newSettings.lints === 'all' ? (await getAllLints.promise).map(v => v.code) : newSettings.lints;
+      const currentLints = newSettings.lints === 'all' ? (await luauLints.get()).map(v => v.code) : newSettings.lints;
 
       await setLuauMode(newSettings.mode);
       await setLuauSolver(newSettings.solver);
