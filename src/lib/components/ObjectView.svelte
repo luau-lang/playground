@@ -1,4 +1,5 @@
-<script lang="ts">  import type { LuauValue } from "$lib/utils/output";
+<script lang="ts">
+  import type { LuauValue } from "$lib/utils/output";
   import { formatObjectKey } from "$lib/utils/objectKey";
   import { Icon } from "$lib/icons";
   import ObjectView from "./ObjectView.svelte";
