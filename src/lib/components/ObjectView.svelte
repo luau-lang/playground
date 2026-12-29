@@ -1,5 +1,5 @@
-<script lang="ts">
-  import type { LuauValue } from "$lib/utils/output";
+<script lang="ts">  import type { LuauValue } from "$lib/utils/output";
+  import { formatObjectKey } from "$lib/utils/objectKey";
   import { Icon } from "$lib/icons";
   import ObjectView from "./ObjectView.svelte";
 
@@ -41,7 +41,8 @@
     if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) {
       return key;
     }
-    return `[${JSON.stringify(key)}]`;
+    if (/^-?(0|[1-9]\d*)$/.test(key)) return `[${key}]`;
+    return formatObjectKey(key);
   }
 
   function getPreview(): string {
