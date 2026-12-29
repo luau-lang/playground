@@ -26,6 +26,7 @@ export interface PlaygroundSettings {
   debugLevel: DebugLevel;
   outputFormat: OutputFormat;
   compilerRemarks: boolean;
+  prettyPrint: boolean;
 }
 
 // Try to load settings from URL hash
@@ -121,6 +122,7 @@ function mergeSettings(partial: Partial<PlaygroundSettings>): PlaygroundSettings
     debugLevel: partial.debugLevel ?? defaultSettings.debugLevel,
     outputFormat: partial.outputFormat ?? defaultSettings.outputFormat,
     compilerRemarks: partial.compilerRemarks ?? defaultSettings.compilerRemarks,
+    prettyPrint: partial.prettyPrint ?? defaultSettings.prettyPrint,
   };
 }
 
@@ -228,6 +230,12 @@ export function setOutputFormat(level: OutputFormat): void {
 export function setCompilerRemarks(enabled: boolean): void {
   settings.update((s) => ({ ...s, compilerRemarks: enabled }));
 }
+
+export function setPrettyPrint(enabled: boolean): void {
+  settings.update((s) => ({ ...s, prettyPrint: enabled }));
+}
+
+
 
 export function setKeybindings(mode: KeybindingMode): void {
   keybindings.set(mode);
