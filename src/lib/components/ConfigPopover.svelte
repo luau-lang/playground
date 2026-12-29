@@ -8,6 +8,7 @@
     setOptimizationLevel,
     setDebugLevel,
     setCompilerRemarks,
+    setPrettyPrint,
     setOutputFormat,
     keybindings,
     setKeybindings,
@@ -284,6 +285,19 @@
     </div>
 
     <div class="border-t border-(--border-color)"></div>
+
+    <label class="flex items-start gap-2 cursor-pointer">
+      <input
+        type="checkbox"
+        checked={$settings.prettyPrint}
+        onchange={(e) => setPrettyPrint(e.currentTarget.checked)}
+        class="mt-0.5 w-4 h-4 rounded border-(--border-color) bg-(--bg-tertiary) accent-(--accent)"
+      />
+      <span>
+        <span class="block text-xs text-(--text-secondary)">Pretty print output</span>
+        <span class="block text-xs text-(--text-muted)">Luau's default print output is plain text.</span>
+      </span>
+    </label>
 
     <!-- Editor Section -->
     <div class="space-y-3">
