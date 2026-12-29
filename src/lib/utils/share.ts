@@ -27,6 +27,7 @@ function getNonDefaultSettings(s: PlaygroundSettings): Partial<PlaygroundSetting
   if (s.debugLevel !== defaultSettings.debugLevel) diff.debugLevel = s.debugLevel;
   if (s.outputFormat !== defaultSettings.outputFormat) diff.outputFormat = s.outputFormat;
   if (s.compilerRemarks !== defaultSettings.compilerRemarks) diff.compilerRemarks = s.compilerRemarks;
+  if (s.prettyPrint !== defaultSettings.prettyPrint) diff.prettyPrint = s.prettyPrint;
   return Object.keys(diff).length > 0 ? diff : null;
 }
 
