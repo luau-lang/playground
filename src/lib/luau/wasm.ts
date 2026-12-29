@@ -565,7 +565,7 @@ export async function runCode(): Promise<void> {
     
     setExecutionTime(elapsed);
     
-    if (result.prints && result.prints.length > 0) {
+    if (get(settings).prettyPrint && result.prints && result.prints.length > 0) {
       result.prints.forEach((values) => {
         appendOutput({ type: 'log', text: '', values });
       });
