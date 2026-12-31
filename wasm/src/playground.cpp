@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
@@ -334,6 +335,7 @@ static std::string normalizeModulePath(const std::string& path) {
 
 struct PlaygroundRequireContext {
     std::string currentModule;
+    std::unordered_set<std::string> loadingModules;
 };
 
 enum class ModuleLookupStatus {
@@ -522,7 +524,7 @@ static luarequire_WriteResult requireGetAlias(lua_State* L, void* ctx, const cha
 }
 
 static int requireLoad(lua_State* L, void* ctx, const char* path, const char* chunkname, const char* loadname) {
-    (void)ctx;
+    auto* requireCtx = static_cast<PlaygroundRequireContext*>(ctx);
 
     const std::string requested = loadname ? loadname : (path ? path : "");
     ModuleLookupResult lookup = findFlatModule(requested);
@@ -530,6 +532,11 @@ static int requireLoad(lua_State* L, void* ctx, const char* path, const char* ch
         luaL_error(L, "module '%s' is ambiguous", path ? path : requested.c_str());
     if (lookup.status != ModuleLookupStatus::Found)
         luaL_error(L, "module '%s' not found", path ? path : "<unknown>");
+
+    // The cache only contains completed modules. Detect a cycle using the
+    // resolved filename so explicit and implicit extensions match.
+    if (requireCtx->loadingModules.count(lookup.moduleName))
+        luaL_error(L, "cyclic require of module '%s'", lookup.moduleName.c_str());
 
     auto it = g_modules.find(lookup.moduleName);
     if (it == g_modules.end())
@@ -564,7 +571,9 @@ static int requireLoad(lua_State* L, void* ctx, const char* path, const char* ch
     }
 
     // Execute the module in the thread.
+    requireCtx->loadingModules.insert(lookup.moduleName);
     int callResult = lua_resume(moduleThread, L, 0);
+    requireCtx->loadingModules.erase(lookup.moduleName);
     if (callResult != 0) {
         const char* errMsg = lua_tostring(moduleThread, -1);
         std::string error = errMsg ? errMsg : "unknown module error";
